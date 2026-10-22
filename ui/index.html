@@ -1,0 +1,659 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linux OS Lab: Deadlock Control Panel</title>
+  <style>
+    :root {
+      --bg: #050b14;
+      --fg: #d7f5e4;
+      --accent: #3cf08c;
+      --panel-bg: #08141f;
+      --border: #1f4a3a;
+      --danger: #ff4040;
+      --warning: #ffa020;
+      --info: #33aaff;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 13px ui-monospace, Menlo, Consolas, monospace;
+      transition: background 0.5s ease;
+    }
+
+    body.deadlock {
+      background: #2a0606;
+    }
+
+    body.waiting {
+      background: #1d1404;
+    }
+
+    header {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: 16px;
+      color: var(--accent);
+      letter-spacing: 2px;
+    }
+
+    #status-banner {
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-weight: 700;
+      background: #0a6;
+      color: #fff;
+    }
+
+    .deadlock #status-banner {
+      background: var(--danger);
+      animation: flash 0.6s infinite alternate;
+    }
+
+    @keyframes flash {
+      to { opacity: 0.55; }
+    }
+
+    main {
+      display: grid;
+      grid-template-columns: 290px 1fr 420px;
+      gap: 12px;
+      padding: 12px;
+    }
+
+    @media (max-width: 1100px) {
+      main {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .panel {
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      min-width: 0;
+    }
+
+    h3 {
+      margin: 12px 0 6px;
+      color: var(--accent);
+      font-size: 13px;
+    }
+
+    h3:first-child {
+      margin-top: 0;
+    }
+
+    button, select, input, textarea {
+      background: #0b2233;
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+    }
+
+    .btn-block {
+      display: block;
+      width: 100%;
+      margin: 4px 0;
+      text-align: left;
+    }
+
+    .row {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #021;
+      font-weight: 600;
+    }
+
+    .btn-danger {
+      border-color: #a33;
+      color: #ff9999;
+    }
+
+    .btn-danger:hover {
+      background: #401010;
+      border-color: var(--danger);
+    }
+
+    table {
+      border-collapse: collapse;
+      width: 100%;
+    }
+
+    td, th {
+      border: 1px solid var(--border);
+      padding: 4px 6px;
+      text-align: left;
+      font-size: 12px;
+    }
+
+    .state-blocked {
+      color: var(--warning);
+      font-weight: 700;
+    }
+
+    .state-running {
+      color: var(--accent);
+    }
+
+    .state-dead {
+      color: var(--danger);
+      font-weight: 700;
+    }
+
+    pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      background: #000;
+      color: var(--accent);
+      padding: 8px;
+      border-radius: 6px;
+      max-height: 260px;
+      overflow: auto;
+      font-size: 12px;
+    }
+
+    svg {
+      width: 100%;
+      height: 320px;
+      background: #030a10;
+      border-radius: 8px;
+    }
+
+    .tabs button {
+      flex: 1;
+    }
+
+    .tabs .active {
+      background: var(--accent);
+      color: #021;
+      font-weight: 700;
+    }
+
+    .hide {
+      display: none;
+    }
+
+    .matrix-table input {
+      width: 44px;
+      text-align: center;
+      padding: 3px;
+    }
+
+    small {
+      opacity: 0.8;
+      line-height: 1.4;
+    }
+
+    #cycle-info {
+      color: var(--danger);
+      font-weight: 700;
+      margin: 6px 0;
+      min-height: 18px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>LINUX OS LAB · DEADLOCK CONTROL PANEL</h1>
+      <small>Local interactive testbed for process and thread deadlocks</small>
+    </div>
+    <span id="status-banner">🟢 CLEAR</span>
+  </header>
+
+  <main>
+    <!-- Left Column: Controls & Execution -->
+    <section class="panel">
+      <h3>1 · Build System</h3>
+      <button class="btn-block" onclick="triggerAction('build')">⚙ make (compile all programs)</button>
+
+      <h3>2 · Create Real Deadlock</h3>
+      <button class="btn-block btn-primary" onclick="triggerAction('start', {kind: 'procs'})">
+        ▶ Process deadlock (flock, 2 processes)
+      </button>
+      <button class="btn-block btn-primary" onclick="triggerAction('start', {kind: 'threads'})">
+        ▶ Thread deadlock (pthread_mutex), no detector
+      </button>
+      <button class="btn-block btn-primary" onclick="triggerAction('start', {kind: 'threads_watched', auto: document.getElementById('chk-auto-recover').checked})">
+        ▶ Thread deadlock + dlwatch detector
+      </button>
+      <label style="display: block; margin: 4px 0 8px;">
+        <input type="checkbox" id="chk-auto-recover"> Auto-recover (terminate victim via SIGTERM)
+      </label>
+      <button class="btn-block" onclick="triggerAction('start', {kind: 'fixed'})">
+        ✔ Fixed program (global lock hierarchy)
+      </button>
+
+      <h3>3 · Detection</h3>
+      <button class="btn-block" onclick="triggerAction('detect')">🔍 Scan for circular wait</button>
+
+      <h3>4 · Recovery</h3>
+      <div class="row">
+        <select id="victim-select" style="flex: 1;"></select>
+        <button class="btn-danger" onclick="recoverVictim()">Terminate Victim</button>
+      </div>
+
+      <h3>Cleanup</h3>
+      <button class="btn-block btn-danger" onclick="triggerAction('stop')">■ Stop all active programs</button>
+
+      <h3>System Status</h3>
+      <div id="system-info" style="margin-bottom: 8px;"></div>
+
+      <h3>Demo Workflow</h3>
+      <small>
+        1. Compile via <b>make</b>.<br>
+        2. Start <b>Process deadlock</b> -> observe red banner & circular wait.<br>
+        3. Click <b>Scan</b> -> select victim -> <b>Terminate Victim</b>.<br>
+        4. Test <b>Fixed program</b> (lock ordering prevention).<br>
+        5. Switch to <b>Banker</b> tab for avoidance.
+      </small>
+    </section>
+
+    <!-- Center Column: Resource Allocation Graph & Process List -->
+    <section class="panel">
+      <h3>Resource Allocation Graph (Live)</h3>
+      <svg id="rag-svg" viewBox="0 0 440 320">
+        <defs>
+          <marker id="arrow-green" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#3cf08c"/>
+          </marker>
+          <marker id="arrow-orange" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#ffa020"/>
+          </marker>
+          <marker id="arrow-red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+            <path d="M0,0 L8,4 L0,8 z" fill="#ff4040"/>
+          </marker>
+        </defs>
+        <g id="graph-content"></g>
+      </svg>
+      <small>
+        Circle = Process/Thread · Square = Resource (File lock / Mutex)<br>
+        Green line = Allocated · Orange dashed line = Requesting · Red = Deadlock cycle
+      </small>
+      <div id="cycle-info"></div>
+
+      <h3>Processes &amp; Threads (/proc introspection)</h3>
+      <table id="process-table"></table>
+    </section>
+
+    <!-- Right Column: Tabbed Views (Logs, Banker's, Terminal) -->
+    <section class="panel">
+      <div class="row tabs" id="view-tabs" style="margin-bottom: 8px;"></div>
+
+      <!-- Tab 0: Program Logs & Events -->
+      <div id="tab-view-logs">
+        <div class="row" style="margin-bottom: 4px;">
+          <select id="log-selector" onchange="fetchProgramLog()">
+            <option value="procs">procs</option>
+            <option value="threads">threads</option>
+            <option value="fixed">fixed</option>
+          </select>
+          <small>Output log</small>
+        </div>
+        <pre id="program-log"></pre>
+
+        <h3>Event History</h3>
+        <pre id="event-log" style="max-height: 160px;"></pre>
+      </div>
+
+      <!-- Tab 1: Banker's Algorithm (Avoidance) -->
+      <div id="tab-view-banker" class="hide">
+        <h3>Allocation Matrix <small>(editable)</small></h3>
+        <div id="matrix-alloc"></div>
+
+        <h3>Maximum Demand Matrix <small>(editable)</small></h3>
+        <div id="matrix-max"></div>
+
+        <h3>Available Vector <small>(editable)</small></h3>
+        <div id="vector-avail"></div>
+
+        <div class="row" style="margin: 8px 0;">
+          <button class="btn-primary" onclick="runBankerAlgorithm()">▶ Run Banker's Algorithm</button>
+          <button onclick="loadBankerPreset(false)">Load Safe Preset</button>
+          <button onclick="loadBankerPreset(true)">Load Unsafe Preset</button>
+        </div>
+        <pre id="banker-output"></pre>
+      </div>
+
+      <!-- Tab 2: Terminal -->
+      <div id="tab-view-terminal" class="hide">
+        <div class="row" id="terminal-chips" style="margin-bottom: 6px;"></div>
+        <pre id="terminal-output" style="height: 250px; margin: 6px 0;"></pre>
+        <input id="terminal-input" style="width: 100%;" placeholder="type command (e.g. ps, locks, detect, help)" autocomplete="off">
+        <small>Whitelisted inspection commands only; safe sandboxed execution.</small>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    let previousDeadlockState = false;
+
+    // API caller
+    async function callApi(actionName, payload = {}) {
+      try {
+        const response = await fetch('/api/action', {
+          method: 'POST',
+          headers: { 'X-OSLab': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: actionName, ...payload })
+        });
+        const json = await response.json();
+        return json.out || '';
+      } catch (err) {
+        return 'Server unreachable (check if python3 ui/server.py is running)';
+      }
+    }
+
+    function appendEvent(message) {
+      const logElement = $('event-log');
+      const timestamp = new Date().toLocaleTimeString();
+      logElement.textContent = `[${timestamp}] ${message}\n` + logElement.textContent;
+    }
+
+    async function triggerAction(actionName, payload = {}) {
+      const summary = payload.kind ? `${actionName} (${payload.kind})` : actionName;
+      appendEvent(`> Action: ${summary}`);
+      const result = await callApi(actionName, payload);
+      appendEvent(result);
+      pollSystemState();
+    }
+
+    async function recoverVictim() {
+      const victimSelect = $('victim-select');
+      const pid = victimSelect.value;
+      if (!pid) {
+        return appendEvent('Recovery skipped: no deadlocked victim selected');
+      }
+      triggerAction('recover', { pid: parseInt(pid, 10) });
+    }
+
+    function getStateClass(stateStr) {
+      if (/BLOCK|futex|locks_lock/.test(stateStr)) return 'state-blocked';
+      if (stateStr === 'RUNNING') return 'state-running';
+      if (/EXITED|ZOMBIE/.test(stateStr)) return 'state-dead';
+      return '';
+    }
+
+    // Render Resource Allocation Graph using SVG
+    function renderRAG(graph, cycles) {
+      const container = $('graph-content');
+      const nodes = graph.nodes || [];
+      const edges = graph.edges || [];
+      const count = nodes.length;
+      const positions = {};
+
+      let svgHtml = '';
+
+      // Circular layout positioning
+      nodes.forEach((node, i) => {
+        const angle = (i / count) * 2 * Math.PI - Math.PI / 2;
+        positions[node.id] = (count === 1)
+          ? [220, 160]
+          : [220 + Math.cos(angle) * 150, 160 + Math.sin(angle) * 110];
+      });
+
+      // Render edges
+      edges.forEach(edge => {
+        const p1 = positions[edge.from];
+        const p2 = positions[edge.to];
+        if (!p1 || !p2) return;
+
+        const dx = p2[0] - p1[0];
+        const dy = p2[1] - p1[1];
+        const dist = Math.hypot(dx, dy) || 1;
+        const offset = 26 / dist;
+
+        const color = edge.cycle ? '#ff4040' : (edge.kind === 'alloc' ? '#3cf08c' : '#ffa020');
+        const marker = edge.cycle ? 'arrow-red' : (edge.kind === 'alloc' ? 'arrow-green' : 'arrow-orange');
+        const dashArray = (edge.kind === 'req') ? 'stroke-dasharray="5 4"' : '';
+
+        svgHtml += `<line x1="${p1[0] + dx * offset}" y1="${p1[1] + dy * offset}"
+                         x2="${p2[0] - dx * offset}" y2="${p2[1] - dy * offset}"
+                         stroke="${color}" stroke-width="2" ${dashArray}
+                         marker-end="url(#${marker})"/>`;
+      });
+
+      // Render nodes
+      nodes.forEach(node => {
+        const [x, y] = positions[node.id];
+        const isInCycle = edges.some(e => e.cycle && (e.from === node.id || e.to === node.id));
+        const strokeColor = isInCycle ? '#ff4040' : (node.type === 'p' ? '#33aaff' : '#ffd24a');
+        const shortLabel = node.label.length > 10 ? node.label.slice(0, 9) + '…' : node.label;
+
+        if (node.type === 'p') {
+          svgHtml += `<circle cx="${x}" cy="${y}" r="24" fill="#081827" stroke="${strokeColor}" stroke-width="3">
+                        <title>${node.label}</title>
+                      </circle>`;
+        } else {
+          svgHtml += `<rect x="${x - 26}" y="${y - 16}" width="52" height="32" rx="4"
+                            fill="#1a1608" stroke="${strokeColor}" stroke-width="3">
+                        <title>${node.label}</title>
+                      </rect>`;
+        }
+        svgHtml += `<text x="${x}" y="${y + 4}" text-anchor="middle" fill="#fff" font-size="10">${shortLabel}</text>`;
+      });
+
+      container.innerHTML = svgHtml || '<text x="220" y="160" text-anchor="middle" fill="#567" font-size="13">No active locks or waits (start a program)</text>';
+    }
+
+    // Main status polling loop
+    async function pollSystemState() {
+      let data;
+      try {
+        const res = await fetch('/api/status');
+        data = await res.json();
+      } catch (err) {
+        $('status-banner').textContent = 'SERVER OFFLINE';
+        return;
+      }
+
+      const hasDeadlock = (data.cycles && data.cycles.length > 0);
+      const isWaiting = (data.procs || []).some(p => /locks_lock|futex/.test(p.wchan));
+
+      document.body.className = hasDeadlock ? 'deadlock' : (isWaiting ? 'waiting' : '');
+      $('status-banner').textContent = hasDeadlock ? '🔴 DEADLOCK DETECTED' : (isWaiting ? '🟠 WAITING IN KERNEL' : '🟢 CLEAR');
+
+      $('cycle-info').textContent = (data.cycles || []).map(c => `⚠ CIRCULAR WAIT: ${c.text}`).join('\n');
+
+      if (hasDeadlock && !previousDeadlockState) {
+        appendEvent(`DEADLOCK DETECTED: ${data.cycles[0].text}`);
+      } else if (!hasDeadlock && previousDeadlockState) {
+        appendEvent('System clear: deadlock resolved.');
+      }
+      previousDeadlockState = hasDeadlock;
+
+      // Update victim dropdown
+      const cyclePids = [...new Set((data.cycles || []).flatMap(c => c.pids))];
+      const victimDropdown = $('victim-select');
+      const currentVictim = victimDropdown.value;
+      victimDropdown.innerHTML = cyclePids.map(pid => `<option value="${pid}">Victim PID ${pid}</option>`).join('');
+      if (cyclePids.includes(parseInt(currentVictim, 10))) {
+        victimDropdown.value = currentVictim;
+      } else if (cyclePids.length > 0) {
+        victimDropdown.value = Math.max(...cyclePids);
+      }
+
+      // Update Process Table
+      let tableHtml = '<tr><th>Program</th><th>PID</th><th>Command</th><th>State</th><th>Waiting in Kernel (wchan)</th></tr>';
+      (data.procs || []).forEach(p => {
+        tableHtml += `<tr>
+          <td>${p.key}</td>
+          <td>${p.pid}</td>
+          <td>${p.comm}</td>
+          <td class="${getStateClass(p.state)}">${p.state}</td>
+          <td class="${getStateClass(p.wchan)}">${p.wchan || '-'}</td>
+        </tr>`;
+        (p.threads || []).forEach(th => {
+          tableHtml += `<tr>
+            <td></td>
+            <td>↳ TID ${th.tid}</td>
+            <td>${th.comm}</td>
+            <td class="${getStateClass(th.state)}">${th.state}</td>
+            <td class="${getStateClass(th.wchan)}">${th.wchan || '-'}</td>
+          </tr>`;
+        });
+      });
+      $('process-table').innerHTML = tableHtml;
+
+      renderRAG(data.graph, data.cycles);
+
+      const memAvailMb = ((data.mem.avail || 0) / 1024).toFixed(0);
+      const memTotalMb = ((data.mem.total || 0) / 1024).toFixed(0);
+      $('system-info').textContent = `Load: ${(data.load || []).join(' ')} · Free Mem: ${memAvailMb} / ${memTotalMb} MB`;
+    }
+
+    async function fetchProgramLog() {
+      const selected = $('log-selector').value;
+      try {
+        const res = await fetch(`/api/log?name=${selected}`);
+        const json = await res.json();
+        $('program-log').textContent = json.log || '(no output recorded yet)';
+      } catch (err) {
+        $('program-log').textContent = '(unable to load log)';
+      }
+    }
+
+    // Tab Navigation setup
+    const TAB_NAMES = ['Programs', 'Banker', 'Terminal'];
+    TAB_NAMES.forEach((name, idx) => {
+      const button = document.createElement('button');
+      button.textContent = name;
+      if (idx === 0) button.className = 'active';
+      button.onclick = () => {
+        const views = [$('tab-view-logs'), $('tab-view-banker'), $('tab-view-terminal')];
+        views.forEach((view, vIdx) => {
+          view.classList.toggle('hide', vIdx !== idx);
+          $('view-tabs').children[vIdx].classList.toggle('active', vIdx === idx);
+        });
+      };
+      $('view-tabs').append(button);
+    });
+
+    // Banker's Algorithm Presets
+    const SAFE_PRESET = {
+      alloc: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+      max:   [[1, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1], [1, 0, 0, 1]],
+      avail: [0, 0, 1, 1]
+    };
+
+    const UNSAFE_PRESET = {
+      alloc: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+      max:   [[1, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1], [1, 0, 0, 1]],
+      avail: [0, 0, 0, 0]
+    };
+
+    function renderMatrixGrid(containerId, rows, cols, values) {
+      let html = '<table class="matrix-table">';
+      for (let i = 0; i < rows; i++) {
+        html += `<tr><th>P${i + 1}</th>`;
+        for (let j = 0; j < cols; j++) {
+          html += `<td><input type="number" min="0" value="${values[i][j]}"></td>`;
+        }
+        html += '</tr>';
+      }
+      html += '</table>';
+      $(containerId).innerHTML = html;
+    }
+
+    function loadBankerPreset(isUnsafe) {
+      const preset = isUnsafe ? UNSAFE_PRESET : SAFE_PRESET;
+      renderMatrixGrid('matrix-alloc', 4, 4, preset.alloc);
+      renderMatrixGrid('matrix-max', 4, 4, preset.max);
+
+      let availHtml = '<table class="matrix-table"><tr>';
+      preset.avail.forEach(v => {
+        availHtml += `<td><input type="number" min="0" value="${v}"></td>`;
+      });
+      availHtml += '</tr></table>';
+      $('vector-avail').innerHTML = availHtml;
+      $('banker-output').textContent = '';
+    }
+
+    async function runBankerAlgorithm() {
+      const extractTableValues = containerId => {
+        const rows = [...$(containerId).querySelectorAll('tr')];
+        return rows.map(r => {
+          const inputs = [...r.querySelectorAll('input')];
+          return inputs.map(inp => Math.max(0, parseInt(inp.value, 10) || 0)).join(' ');
+        }).join('\n');
+      };
+
+      const inputPayload = '4 4\n' +
+        extractTableValues('matrix-alloc') + '\n' +
+        extractTableValues('matrix-max') + '\n' +
+        extractTableValues('vector-avail');
+
+      $('banker-output').textContent = 'Running ./build/banker ...\n';
+      const output = await callApi('banker', { input: inputPayload });
+      $('banker-output').textContent = output;
+    }
+
+    // Terminal emulation setup
+    async function executeTerminalCommand(cmdText) {
+      const outputElem = $('terminal-output');
+      outputElem.textContent += `$ ${cmdText}\n`;
+      const result = await callApi('term', { cmd: cmdText });
+      outputElem.textContent += `${result}\n\n`;
+      outputElem.scrollTop = outputElem.scrollHeight;
+    }
+
+    const TERMINAL_CHIPS = ['help', 'ps', 'locks', 'ls-locks', 'lsof', 'detect', 'free', 'vmstat', 'top', 'monitor'];
+    TERMINAL_CHIPS.forEach(chip => {
+      const btn = document.createElement('button');
+      btn.textContent = chip;
+      btn.onclick = () => executeTerminalCommand(chip);
+      $('terminal-chips').append(btn);
+    });
+
+    $('terminal-input').onkeydown = event => {
+      if (event.key === 'Enter') {
+        const text = event.target.value.trim();
+        if (text) {
+          executeTerminalCommand(text);
+          event.target.value = '';
+        }
+      }
+    };
+
+    // Initial setup
+    loadBankerPreset(false);
+    pollSystemState();
+    fetchProgramLog();
+    setInterval(pollSystemState, 1000);
+    setInterval(fetchProgramLog, 1500);
+    executeTerminalCommand('help');
+  </script>
+</body>
+</html>

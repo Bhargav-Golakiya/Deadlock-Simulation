@@ -1,0 +1,1114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Linux OS Lab: 3D Deadlock Simulation &amp; Real Kernel Lock Lab</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg: #050b14;
+      --fg: #d7f5e4;
+      --accent: #3cf08c;
+      --panel-bg: rgba(8, 20, 32, 0.85);
+      --border: #1f4a3a;
+      --danger: #ff4040;
+      --warning: #ffa020;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font: 13px ui-monospace, Menlo, Consolas, monospace;
+      overflow: hidden;
+    }
+
+    #canvas-container {
+      position: fixed;
+      inset: 0;
+    }
+
+    .glass-panel {
+      position: fixed;
+      background: var(--panel-bg);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      backdrop-filter: blur(8px);
+      overflow: auto;
+      z-index: 2;
+    }
+
+    #top-bar {
+      top: 8px;
+      left: 8px;
+      right: 8px;
+      display: flex;
+      gap: 14px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px;
+      flex-wrap: wrap;
+    }
+
+    #left-panel {
+      top: 64px;
+      left: 8px;
+      width: 260px;
+      bottom: 8px;
+    }
+
+    #right-panel {
+      top: 64px;
+      right: 8px;
+      width: 440px;
+      bottom: 8px;
+    }
+
+    @media (max-width: 900px) {
+      #left-panel { display: none; }
+      #right-panel { top: auto; left: 8px; width: auto; height: 50vh; }
+    }
+
+    button, select, input {
+      background: #0b2233;
+      color: var(--fg);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 8px;
+      font: inherit;
+      cursor: pointer;
+    }
+
+    button:hover {
+      border-color: var(--accent);
+    }
+
+    .btn-block {
+      display: block;
+      width: 100%;
+      margin: 4px 0;
+      text-align: left;
+    }
+
+    .row {
+      display: flex;
+      gap: 4px;
+    }
+
+    .tabs button {
+      flex: 1;
+    }
+
+    .tabs .active {
+      background: var(--accent);
+      color: #021;
+      font-weight: 700;
+    }
+
+    table {
+      border-collapse: collapse;
+      margin: 4px 0;
+      width: 100%;
+    }
+
+    td, th {
+      border: 1px solid var(--border);
+      padding: 3px 6px;
+      text-align: center;
+    }
+
+    h4 {
+      margin: 10px 0 3px;
+      color: var(--accent);
+      font-size: 13px;
+    }
+
+    h4:first-child {
+      margin-top: 0;
+    }
+
+    #event-log, #terminal-output {
+      white-space: pre-wrap;
+      font-size: 12px;
+    }
+
+    #terminal-output {
+      height: 280px;
+      overflow: auto;
+      background: #000;
+      color: var(--accent);
+      padding: 8px;
+    }
+
+    #terminal-input {
+      width: 100%;
+      background: #000;
+      color: var(--accent);
+      border: 1px solid var(--border);
+      padding: 6px;
+    }
+
+    #status-pill {
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 6px;
+    }
+
+    .state-safe { background: #0a6; }
+    .state-unsafe { background: #c70; color: #000; }
+    .state-deadlock { background: #d22; animation: flash 0.6s infinite alternate; }
+
+    @keyframes flash {
+      to { opacity: 0.5; }
+    }
+
+    #boot-screen {
+      position: fixed;
+      inset: 0;
+      z-index: 10;
+      display: none;
+      flex-direction: column;
+      align-items: flex-start;
+      justify-content: center;
+      padding: 10vw;
+      background: radial-gradient(#0b2a22, #02070c);
+      color: var(--accent);
+    }
+
+    #toast-msg {
+      position: fixed;
+      left: 50%;
+      top: 70px;
+      transform: translateX(-50%);
+      background: #ffd24a;
+      color: #000;
+      padding: 8px 16px;
+      border-radius: 8px;
+      display: none;
+      z-index: 20;
+      font-weight: 600;
+    }
+
+    details {
+      margin: 6px 0;
+      background: rgba(0, 0, 0, 0.2);
+      padding: 6px;
+      border-radius: 4px;
+    }
+
+    summary {
+      cursor: pointer;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    .hide { display: none; }
+  </style>
+</head>
+<body>
+  <div id="boot-screen"><pre id="boot-text"></pre></div>
+  <div id="toast-msg"></div>
+  <canvas id="canvas-container"></canvas>
+
+  <!-- Top Navigation Bar -->
+  <div id="top-bar" class="glass-panel">
+    <b>LINUX OS LAB <small id="mode-label">· SIMULATION MODE</small></b>
+    <span id="system-stats"></span>
+    <span>XP: <b id="xp-val">0</b> · Level <b id="lvl-val">1</b></span>
+    <span id="status-pill" class="state-safe">🟢 SAFE</span>
+    <span class="row">
+      <button onclick="togglePanel('left-panel')" title="Toggle Controls">☰ Controls</button>
+      <button onclick="togglePanel('right-panel')" title="Toggle Matrices">▦ Matrices</button>
+      <button onclick="toggleBothPanels()" title="Focus 3D View (Key: H)">⛶ Focus 3D</button>
+    </span>
+  </div>
+
+  <!-- Left Control Panel -->
+  <div id="left-panel" class="glass-panel">
+    <h4>Request / Release Resources</h4>
+    <div class="row">
+      <select id="select-proc" style="flex: 1;"></select>
+      <select id="select-res" style="flex: 1;"></select>
+    </div>
+    <div class="row" style="margin-top: 6px;">
+      <button class="btn-block" onclick="handleAction('req')">Request Lock</button>
+      <button class="btn-block" onclick="handleAction('rel')">Release Lock</button>
+    </div>
+
+    <h4>Investigation Missions</h4>
+    <div id="missions-container"></div>
+
+    <h4>Scenarios</h4>
+    <button class="btn-block" onclick="runAutoDeadlockScenario()">▶ Auto Scenario (Create Deadlock)</button>
+    <button class="btn-block" onclick="runDeadlockDetection()">🔍 Run Deadlock Detection</button>
+
+    <h4>Recovery Center</h4>
+    <select id="victim-select" class="btn-block"></select>
+    <button class="btn-block" onclick="executeRecovery('term')">Process Termination (SIGTERM)</button>
+    <button class="btn-block" onclick="executeRecovery('pre')">Resource Preemption</button>
+    <button class="btn-block" onclick="executeRecovery('rb')">Rollback to Safe State</button>
+    <button class="btn-block" onclick="resetLabState()">Reset Simulation</button>
+
+    <h4>🐧 Linux Kernel State (Live)</h4>
+    <small>Request/Release executes real flock() calls across 4 worker processes</small>
+    <div id="kernel-process-table"></div>
+    <pre id="kernel-locks-raw" style="font-size: 11px; max-height: 90px; overflow: auto; margin-top: 4px;"></pre>
+
+    <h4>Activity Log</h4>
+    <div id="event-log"></div>
+  </div>
+
+  <!-- Right Panel: Tabbed Views -->
+  <div id="right-panel" class="glass-panel">
+    <div class="row tabs" id="right-tabs" style="margin-bottom: 8px;"></div>
+    <div id="view-matrices"></div>
+    <div id="view-banker" class="hide"></div>
+    <div id="view-terminal" class="hide">
+      <div id="terminal-chip-list" class="row" style="flex-wrap: wrap; margin-bottom: 6px;"></div>
+      <div id="terminal-output"></div>
+      <input id="terminal-input" placeholder="Type a command (help, matrix, banker, ps, graph...)" autocomplete="off">
+    </div>
+    <div id="view-viva" class="hide"></div>
+  </div>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const PROCESS_LABELS = ['P1', 'P2', 'P3', 'P4'];
+    const RESOURCE_LABELS = ['CPU', 'MEM', 'DISK', 'I/O'];
+
+    const cloneObj = obj => JSON.parse(JSON.stringify(obj));
+    const createZeroMatrix = () => [0, 1, 2, 3].map(() => [0, 0, 0, 0]);
+
+    let isLiveMode = false;
+    let liveData = null;
+    let lastStateSignature = '';
+    let highlightedProcess = -1;
+    let bankerTimer = null;
+    let labState;
+    let lastSafeSnapshot;
+    let totalXp = 0;
+    let missionFlags = { detected: 0, recovered: 0 };
+    let wasDeadlocked = false;
+    let achievements = [];
+    let currentEvaluation = {};
+
+    // Initialization
+    function resetLabState() {
+      labState = {
+        total: [1, 1, 1, 1],
+        allocation: [
+          [1, 0, 0, 0],
+          [0, 1, 0, 0],
+          [0, 0, 0, 0],
+          [0, 0, 0, 0]
+        ],
+        maximum: [
+          [1, 1, 0, 0],
+          [0, 1, 1, 0],
+          [0, 0, 1, 1],
+          [1, 0, 0, 1]
+        ],
+        request: createZeroMatrix(),
+        terminated: [0, 0, 0, 0]
+      };
+      lastSafeSnapshot = cloneObj(labState);
+      wasDeadlocked = false;
+      missionFlags.detected = 0;
+      $('event-log').textContent = '';
+      appendLog('Lab ready. Safe initial state.');
+      syncStateAndRender();
+      if (isLiveMode) {
+        callLabApi('start', { init: [[0, 0], [1, 1]] }).then(() => fetchLiveState(true));
+      }
+    }
+
+    const getAvailable = () => labState.total.map((tot, r) => tot - labState.allocation.reduce((sum, row) => sum + row[r], 0));
+    const getNeed = p => labState.maximum[p].map((m, r) => m - labState.allocation[p][r]);
+    const isVectorLessOrEqual = (v1, v2) => v1.every((x, i) => x <= v2[i]);
+
+    // Banker's Algorithm (Avoidance)
+    function evaluateBankerSafety() {
+      let work = getAvailable();
+      let finish = labState.terminated.map(t => t);
+      let safeSequence = [];
+      let steps = [];
+      let trace = [];
+      let progress = true;
+
+      while (progress) {
+        progress = false;
+        for (let i = 0; i < 4; i++) {
+          if (!finish[i]) {
+            const need = getNeed(i);
+            if (isVectorLessOrEqual(need, work)) {
+              trace.push({
+                proc: i,
+                need,
+                workBefore: work.slice(),
+                workAfter: work.map((w, r) => w + labState.allocation[i][r])
+              });
+              steps.push(`${PROCESS_LABELS[i]}: Need[${need}] <= Work[${work}] TRUE -> completes and releases [${labState.allocation[i]}]`);
+              work = work.map((w, r) => w + labState.allocation[i][r]);
+              finish[i] = 1;
+              safeSequence.push(PROCESS_LABELS[i]);
+              progress = true;
+            }
+          }
+        }
+      }
+
+      const unfinished = finish.map((f, i) => f ? -1 : i).filter(i => i >= 0);
+      unfinished.forEach(i => steps.push(`${PROCESS_LABELS[i]}: Need[${getNeed(i)}] > Work[${work}] -> Cannot finish`));
+      return {
+        safe: unfinished.length === 0,
+        sequence: safeSequence,
+        steps,
+        trace
+      };
+    }
+
+    // Deadlock Detection (RAG Cycle Detection)
+    function evaluateDeadlock() {
+      let work = getAvailable();
+      let finish = labState.allocation.map((allocRow, i) => (labState.terminated[i] || allocRow.every(x => x === 0)) ? 1 : 0);
+      let progress = true;
+
+      while (progress) {
+        progress = false;
+        for (let i = 0; i < 4; i++) {
+          if (!finish[i] && isVectorLessOrEqual(labState.request[i], work)) {
+            work = work.map((w, r) => w + labState.allocation[i][r]);
+            finish[i] = 1;
+            progress = true;
+          }
+        }
+      }
+
+      return finish.map((f, i) => f ? -1 : i).filter(i => i >= 0);
+    }
+
+    function traceCycleString(deadlockedProcs) {
+      if (!deadlockedProcs.length) return '';
+      let p = deadlockedProcs[0];
+      let path = [];
+      let seen = {};
+      while (!seen[p]) {
+        seen[p] = true;
+        const r = labState.request[p].findIndex(x => x > 0);
+        if (r < 0) break;
+        const q = labState.allocation.findIndex(row => row[r] > 0);
+        path.push(PROCESS_LABELS[p], RESOURCE_LABELS[r]);
+        if (q < 0) break;
+        p = q;
+      }
+      path.push(PROCESS_LABELS[p]);
+      return path.join(' → ');
+    }
+
+    function grantPendingResource(resourceIdx) {
+      for (let p = 0; p < 4 && getAvailable()[resourceIdx] > 0; p++) {
+        if (labState.request[p][resourceIdx] > 0) {
+          labState.request[p][resourceIdx]--;
+          labState.allocation[p][resourceIdx]++;
+          appendLog(`${RESOURCE_LABELS[resourceIdx]} granted to waiting ${PROCESS_LABELS[p]}`);
+        }
+      }
+    }
+
+    function requestResource(procIdx, resIdx) {
+      if (isLiveMode && !labState.terminated[procIdx] && getNeed(procIdx)[resIdx] - labState.request[procIdx][resIdx] > 0) {
+        callLabApi('req', { p: procIdx, r: resIdx }).then(() => fetchLiveState(true));
+        const pid = liveData && liveData.procs[procIdx] ? liveData.procs[procIdx].pid : '?';
+        return appendLog(`LINUX: ${PROCESS_LABELS[procIdx]} (PID ${pid}) calls flock() on ${RESOURCE_LABELS[resIdx]}`);
+      }
+
+      if (labState.terminated[procIdx]) return appendLog(`${PROCESS_LABELS[procIdx]} is terminated.`);
+      if (getNeed(procIdx)[resIdx] - labState.request[procIdx][resIdx] <= 0) {
+        return appendLog(`Invalid request: exceeds declared maximum demand for ${RESOURCE_LABELS[resIdx]}`);
+      }
+
+      if (getAvailable()[resIdx] > 0) {
+        labState.allocation[procIdx][resIdx]++;
+        appendLog(`${RESOURCE_LABELS[resIdx]} allocated to ${PROCESS_LABELS[procIdx]}`);
+      } else {
+        labState.request[procIdx][resIdx]++;
+        appendLog(`${PROCESS_LABELS[procIdx]} WAITING for ${RESOURCE_LABELS[resIdx]} (request edge added)`);
+      }
+    }
+
+    function releaseResource(procIdx, resIdx) {
+      if (isLiveMode) {
+        if (labState.allocation[procIdx][resIdx] < 1) {
+          return appendLog(`${PROCESS_LABELS[procIdx]} does not hold ${RESOURCE_LABELS[resIdx]}`);
+        }
+        callLabApi('rel', { p: procIdx, r: resIdx }).then(() => fetchLiveState(true));
+        return appendLog(`LINUX: ${PROCESS_LABELS[procIdx]} unlocks ${RESOURCE_LABELS[resIdx]}`);
+      }
+
+      if (labState.allocation[procIdx][resIdx] < 1) {
+        return appendLog(`${PROCESS_LABELS[procIdx]} does not hold ${RESOURCE_LABELS[resIdx]}`);
+      }
+
+      labState.allocation[procIdx][resIdx]--;
+      appendLog(`${PROCESS_LABELS[procIdx]} released ${RESOURCE_LABELS[resIdx]}`);
+      grantPendingResource(resIdx);
+    }
+
+    function handleAction(actionType) {
+      const proc = +$('select-proc').value;
+      const res = +$('select-res').value;
+      if (actionType === 'req') requestResource(proc, res);
+      else releaseResource(proc, res);
+      syncStateAndRender();
+    }
+
+    function getProcessState(idx) {
+      if (labState.terminated[idx]) return 'TERMINATED';
+      if (labState.request[idx].some(x => x > 0)) return 'BLOCKED';
+      return labState.allocation[idx].some(x => x > 0) ? 'RUNNING' : 'READY';
+    }
+
+    function executeRecovery(mode) {
+      const victim = +$('victim-select').value;
+      if (isLiveMode) {
+        if (mode === 'rb') {
+          appendLog('ROLLBACK: restarting all 4 Linux processes');
+          callLabApi('start', { init: [[0, 0], [1, 1]] }).then(() => fetchLiveState(true));
+        } else {
+          callLabApi(mode === 'term' ? 'term' : 'preempt', { p: victim }).then(() => fetchLiveState(true));
+          appendLog(`LINUX: ${mode === 'term' ? 'SIGTERM sent to' : 'Resources preempted from'} ${PROCESS_LABELS[victim]}`);
+        }
+        return;
+      }
+
+      if (mode === 'rb') {
+        labState = cloneObj(lastSafeSnapshot);
+        appendLog('ROLLBACK: Restored system to last safe state.');
+      } else if (mode === 'term') {
+        labState.allocation[victim] = [0, 0, 0, 0];
+        labState.request[victim] = [0, 0, 0, 0];
+        labState.maximum[victim] = [0, 0, 0, 0];
+        labState.terminated[victim] = 1;
+        appendLog(`TERMINATED ${PROCESS_LABELS[victim]}; all locks released.`);
+      } else {
+        labState.allocation[victim] = [0, 0, 0, 0];
+        labState.request[victim] = [0, 0, 0, 0];
+        appendLog(`PREEMPTED resources from ${PROCESS_LABELS[victim]}; process restarts.`);
+      }
+
+      for (let r = 0; r < 4; r++) grantPendingResource(r);
+      syncStateAndRender();
+    }
+
+    function runDeadlockDetection() {
+      const deadlocked = evaluateDeadlock();
+      if (deadlocked.length > 0) {
+        appendLog(`DETECTION: Deadlock confirmed among: ${deadlocked.map(i => PROCESS_LABELS[i]).join(', ')}\nCycle: ${traceCycleString(deadlocked)}`);
+        if (!missionFlags.detected) {
+          missionFlags.detected = 1;
+          awardXp(100, '🏆 DEADLOCK DETECTED');
+        }
+      } else {
+        appendLog('SYSTEM CLEAR: No circular wait detected.');
+      }
+    }
+
+    function awardXp(points, achievementName) {
+      totalXp += points;
+      if (achievementName && !achievements.includes(achievementName)) {
+        achievements.push(achievementName);
+        showToast(`${achievementName} (+${points} XP)`);
+      }
+      $('xp-val').textContent = totalXp;
+      $('lvl-val').textContent = 1 + Math.floor(totalXp / 300);
+    }
+
+    function showToast(text) {
+      const toast = $('toast-msg');
+      toast.textContent = text;
+      toast.style.display = 'block';
+      setTimeout(() => { toast.style.display = 'none'; }, 3000);
+    }
+
+    function appendLog(text) {
+      const logElem = $('event-log');
+      logElem.textContent = text + '\n' + logElem.textContent;
+    }
+
+    // Dynamic Matrix Table Generators
+    function generateEditableMatrixTable(title, key) {
+      return `<h4>${title} <small>(editable)</small></h4>
+        <table>
+          <tr><th></th>${RESOURCE_LABELS.map(r => `<th>${r}</th>`).join('')}</tr>
+          ${labState[key].map((row, i) => `<tr>
+            <th>${PROCESS_LABELS[i]}</th>
+            ${row.map((val, c) => `<td>
+              <input type="number" min="0" value="${val}" style="width: 44px;"
+                ${isLiveMode && key !== 'maximum' ? 'disabled' : ''}
+                onchange="editMatrixCell('${key}', ${i}, ${c}, this.value)">
+            </td>`).join('')}
+          </tr>`).join('')}
+        </table>`;
+    }
+
+    function generateTotalResourcesTable() {
+      return `<h4>Total Resources <small>(editable)</small></h4>
+        <table>
+          <tr>${RESOURCE_LABELS.map(r => `<th>${r}</th>`).join('')}</tr>
+          <tr>
+            ${labState.total.map((val, c) => `<td>
+              <input type="number" min="0" value="${val}" style="width: 44px;"
+                ${isLiveMode ? 'disabled' : ''}
+                onchange="editMatrixCell('total', 0, ${c}, this.value)">
+            </td>`).join('')}
+          </tr>
+        </table>`;
+    }
+
+    function editMatrixCell(matrixKey, rowIdx, colIdx, newValue) {
+      if (isLiveMode && matrixKey !== 'maximum') {
+        appendLog('LIVE MODE: Allocation is managed by Linux kernel. Use Request/Release buttons.');
+        syncStateAndRender();
+        return;
+      }
+      const val = Math.max(0, parseInt(newValue, 10) || 0);
+      if (matrixKey === 'total') {
+        labState.total[colIdx] = val;
+      } else {
+        labState[matrixKey][rowIdx][colIdx] = val;
+      }
+      labState.request = createZeroMatrix();
+      appendLog(`Updated ${matrixKey}: ${matrixKey === 'total' ? RESOURCE_LABELS[colIdx] : PROCESS_LABELS[rowIdx] + '/' + RESOURCE_LABELS[colIdx]} = ${val}`);
+      syncStateAndRender();
+    }
+
+    function runBankerStepByStep() {
+      clearInterval(bankerTimer);
+      const traceSteps = currentEvaluation.banker.trace;
+      const outputElem = $('banker-step-output');
+      let stepIdx = 0;
+
+      const step = () => {
+        if (stepIdx >= traceSteps.length) {
+          clearInterval(bankerTimer);
+          highlightedProcess = -1;
+          update3DScene();
+          outputElem.textContent = (currentEvaluation.banker.safe
+            ? `✓ SAFE: Sequence <${currentEvaluation.banker.sequence.join(', ')}>`
+            : '✗ UNSAFE: Remaining processes cannot finish safely.') +
+            `\n\nFinal Work Vector: [${traceSteps.length ? traceSteps[traceSteps.length - 1].workAfter : getAvailable()}]`;
+          if (currentEvaluation.banker.safe) awardXp(25);
+          return;
+        }
+
+        const s = traceSteps[stepIdx++];
+        highlightedProcess = s.proc;
+        update3DScene();
+        outputElem.textContent = `Step ${stepIdx}: Testing ${PROCESS_LABELS[s.proc]}\n` +
+          `Need [${s.need}] <= Work [${s.workBefore}]  ✓ TRUE\n` +
+          `${PROCESS_LABELS[s.proc]} completes, releasing [${labState.allocation[s.proc]}]\n` +
+          `Updated Work = [${s.workAfter}]`;
+      };
+
+      step();
+      bankerTimer = setInterval(step, 1600);
+    }
+
+    function generateDisplayTable(title, matrixData) {
+      return `<h4>${title}</h4>
+        <table>
+          <tr><th></th>${RESOURCE_LABELS.map(r => `<th>${r}</th>`).join('')}</tr>
+          ${matrixData.map((row, i) => `<tr>
+            <th>${PROCESS_LABELS[i]}</th>
+            ${row.map(val => `<td>${val}</td>`).join('')}
+          </tr>`).join('')}
+        </table>`;
+    }
+
+    function syncStateAndRender() {
+      clearInterval(bankerTimer);
+      highlightedProcess = -1;
+
+      const deadlocked = evaluateDeadlock();
+      const bankerRes = evaluateBankerSafety();
+      const available = getAvailable();
+
+      const hasInvalidState = labState.allocation.some((row, i) =>
+        row.some((val, k) => val > labState.maximum[i][k])
+      ) || available.some(x => x < 0);
+
+      const stateName = deadlocked.length > 0 ? 'DEADLOCK' : (bankerRes.safe ? 'SAFE' : 'UNSAFE');
+      currentEvaluation = { deadlocked, banker: bankerRes, state: stateName };
+
+      const pillElem = $('status-pill');
+      pillElem.textContent = { SAFE: '🟢 SAFE', UNSAFE: '🟠 UNSAFE STATE', DEADLOCK: '🔴 DEADLOCK' }[stateName];
+      pillElem.className = { SAFE: 'state-safe', UNSAFE: 'state-unsafe', DEADLOCK: 'state-deadlock' }[stateName];
+
+      const allocatedCount = labState.total.reduce((sum, tot, r) => sum + tot - available[r], 0);
+      $('system-stats').textContent = (isLiveMode ? '🐧 LIVE LINUX · ' : 'SIMULATION · ') +
+        `PROCESSES: ${labState.terminated.filter(t => !t).length} · UTIL: ${Math.round((100 * allocatedCount) / 4)}%`;
+
+      // Render Matrices tab
+      $('view-matrices').innerHTML = (hasInvalidState ? '<div style="color: #f95; margin-bottom: 6px;">⚠ Warning: Allocation exceeds declared Maximum or Total</div>' : '') +
+        generateEditableMatrixTable('Allocation Matrix', 'allocation') +
+        generateEditableMatrixTable('Maximum Demand Matrix', 'maximum') +
+        generateTotalResourcesTable() +
+        generateDisplayTable('Need Matrix (Max − Alloc)', labState.allocation.map((_, i) => getNeed(i))) +
+        generateDisplayTable('Pending Requests', labState.request) +
+        `<h4>Available Resources</h4>[${available}] of total [${labState.total}]` +
+        (deadlocked.length > 0
+          ? `<h4 style="color: #f55;">⚠ DEADLOCK DETECTED</h4>Processes: ${deadlocked.map(i => PROCESS_LABELS[i]).join(', ')}<br>Cycle: ${traceCycleString(deadlocked)}`
+          : '<h4>SYSTEM CLEAR</h4>No circular wait.');
+
+      // Render Banker tab
+      $('view-banker').innerHTML = `<h4>Banker's Algorithm Safety Check: ${bankerRes.safe ? 'SAFE' : 'UNSAFE'}</h4>
+        <button class="btn-block" onclick="runBankerStepByStep()">▶ Visualize Step-by-Step (Highlights 3D)</button>
+        <pre id="banker-step-output"></pre>
+        <b>Safe Sequence:</b> ${bankerRes.safe ? '&lt;' + bankerRes.sequence.join(', ') + '&gt;' : 'None'}
+        <pre>Work = Available = [${available}]\n${bankerRes.steps.join('\n')}</pre>`;
+
+      // Missions checklist
+      const missions = [
+        [1, 'Inspect Resource Allocation Graph in 3D'],
+        [1, 'Identify circular wait condition'],
+        [missionFlags.detected, 'Run deadlock detection algorithm'],
+        [deadlocked.length || wasDeadlocked, 'Identify deadlocked processes'],
+        [missionFlags.recovered, 'Recover system to a safe state']
+      ];
+      $('missions-container').innerHTML = missions.map(m => `${m[0] ? '☑' : '☐'} ${m[1]}`).join('<br>') + '<br><small>Reward: +500 XP upon resolution</small>';
+
+      if (stateName === 'DEADLOCK') {
+        if (!wasDeadlocked) showToast('⚠ Deadlock Detected: ' + traceCycleString(deadlocked));
+      } else {
+        lastSafeSnapshot = cloneObj(labState);
+        if (wasDeadlocked && !missionFlags.recovered) {
+          missionFlags.recovered = 1;
+          awardXp(500, '🏆 SYSTEM SAVIOR');
+          showToast('MISSION ACCOMPLISHED: +500 XP');
+        }
+      }
+      wasDeadlocked = (stateName === 'DEADLOCK');
+      update3DScene();
+    }
+
+    // ==========================================
+    // Three.js 3D Visualizer
+    // ==========================================
+    let scene, camera, renderer, sceneGroup, edgeGroup;
+    let nodeMeshes = [];
+    let targetBgColor = new THREE.Color(0x04141f);
+    let rotX = 0.4, rotY = 0, cameraZoom = 13;
+
+    function initThreeScene() {
+      renderer = new THREE.WebGLRenderer({ canvas: $('canvas-container'), antialias: true });
+      scene = new THREE.Scene();
+      scene.background = new THREE.Color(0x04141f);
+
+      camera = new THREE.PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.1, 100);
+      sceneGroup = new THREE.Group();
+      scene.add(sceneGroup);
+
+      scene.add(new THREE.AmbientLight(0xffffff, 0.6));
+      const pointLight = new THREE.PointLight(0xffffff, 1.2);
+      pointLight.position.set(5, 8, 5);
+      scene.add(pointLight);
+
+      sceneGroup.add(new THREE.GridHelper(20, 20, 0x1f4a3a, 0x0e2a22));
+
+      // Kernel Core Mesh
+      const coreGeom = new THREE.IcosahedronGeometry(1, 1);
+      const coreMat = new THREE.MeshStandardMaterial({
+        color: 0x3cf08c,
+        wireframe: true,
+        emissive: 0x1a8,
+        emissiveIntensity: 0.8
+      });
+      const coreMesh = new THREE.Mesh(coreGeom, coreMat);
+      coreMesh.name = 'kernel-core';
+      sceneGroup.add(coreMesh);
+      sceneGroup.add(createLabelSprite('OS KERNEL CORE', '#3cf08c', 0, 1.8, 0));
+
+      edgeGroup = new THREE.Group();
+      sceneGroup.add(edgeGroup);
+
+      const procPosition = i => {
+        const angle = i * Math.PI / 2;
+        return [Math.cos(angle) * 3.6, 0.4, Math.sin(angle) * 3.6];
+      };
+      const resPosition = i => {
+        const angle = i * Math.PI / 2 + Math.PI / 4;
+        return [Math.cos(angle) * 6.5, 0.4, Math.sin(angle) * 6.5];
+      };
+
+      for (let i = 0; i < 4; i++) {
+        // Process Cube
+        const pMesh = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.2, 1.2), new THREE.MeshStandardMaterial({ color: 0x33aaff }));
+        pMesh.position.set(...procPosition(i));
+        pMesh.userData = { type: 'p', index: i };
+        sceneGroup.add(pMesh);
+        const pSprite = createLabelSprite('', '#fff', 0, 1.4, 0);
+        pMesh.add(pSprite);
+        pMesh.userData.sprite = pSprite;
+        nodeMeshes.push(pMesh);
+
+        // Resource Cylinder
+        const rMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.8, 0.8, 0.5, 6), new THREE.MeshStandardMaterial({ color: 0xffcc44 }));
+        rMesh.position.set(...resPosition(i));
+        rMesh.userData = { type: 'r', index: i };
+        sceneGroup.add(rMesh);
+        const rSprite = createLabelSprite('', '#fff', 0, 1.2, 0);
+        rMesh.add(rSprite);
+        rMesh.userData.sprite = rSprite;
+        nodeMeshes.push(rMesh);
+      }
+
+      function handleResize() {
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+      }
+      window.addEventListener('resize', handleResize);
+      handleResize();
+
+      // Mouse & Touch Controls
+      let isPointerDown = 0, movedDist = 0, lastX, lastY;
+      const cv = $('canvas-container');
+      cv.onpointerdown = e => {
+        isPointerDown = 1;
+        movedDist = 0;
+        lastX = e.clientX;
+        lastY = e.clientY;
+      };
+      window.addEventListener('pointerup', () => { isPointerDown = 0; });
+      cv.onpointermove = e => {
+        if (!isPointerDown) return;
+        rotY += (e.clientX - lastX) * 0.01;
+        rotX = Math.max(-1.2, Math.min(1.4, rotX + (e.clientY - lastY) * 0.01));
+        movedDist += Math.abs(e.clientX - lastX);
+        lastX = e.clientX;
+        lastY = e.clientY;
+      };
+      cv.onwheel = e => {
+        cameraZoom = Math.max(6, Math.min(26, cameraZoom + e.deltaY * 0.01));
+      };
+
+      const raycaster = new THREE.Raycaster();
+      cv.onclick = e => {
+        if (movedDist > 5) return;
+        raycaster.setFromCamera({
+          x: (e.clientX / window.innerWidth) * 2 - 1,
+          y: -(e.clientY / window.innerHeight) * 2 + 1
+        }, camera);
+        const intersects = raycaster.intersectObjects(nodeMeshes);
+        if (!intersects.length) return;
+        const u = intersects[0].object.userData;
+        if (u.type === 'p') {
+          appendLog(`${PROCESS_LABELS[u.index]} [${getProcessState(u.index)}] holds: ${RESOURCE_LABELS.filter((_, r) => labState.allocation[u.index][r]) || '-'} requests: ${RESOURCE_LABELS.filter((_, r) => labState.request[u.index][r]) || '-'}`);
+        } else {
+          appendLog(`${RESOURCE_LABELS[u.index]} total: ${labState.total[u.index]}, available: ${getAvailable()[u.index]}`);
+        }
+      };
+
+      // Animation Loop
+      (function animateLoop(timestamp) {
+        requestAnimationFrame(animateLoop);
+        const t = timestamp / 1000;
+        scene.background.lerp(targetBgColor, 0.05);
+        sceneGroup.rotation.set(rotX, rotY, 0);
+        if (!isPointerDown) rotY += 0.001;
+        camera.position.set(0, 0, cameraZoom);
+        camera.lookAt(0, 0, 0);
+
+        const core = sceneGroup.getObjectByName('kernel-core');
+        if (core) {
+          core.rotation.y = t;
+          core.rotation.x = t * 0.6;
+          const isDead = (currentEvaluation.state === 'DEADLOCK');
+          core.material.color.set(isDead ? 0xff3030 : (currentEvaluation.state === 'UNSAFE' ? 0xffa020 : 0x3cf08c));
+        }
+
+        nodeMeshes.forEach(mesh => {
+          if (mesh.userData.flashing) {
+            mesh.material.emissive.setRGB(0.4 + 0.4 * Math.sin(t * 8), 0, 0);
+          } else {
+            mesh.material.emissive.setRGB(0, 0, 0);
+          }
+        });
+
+        renderer.render(scene, camera);
+      })(0);
+    }
+
+    function createLabelSprite(text, color, x, y, z) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 96;
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: new THREE.CanvasTexture(canvas),
+        depthTest: false
+      }));
+      sprite.scale.set(3, 1.1, 1);
+      sprite.position.set(x, y, z);
+      sprite.userData = { canvas };
+      updateSpriteText(sprite, text, color);
+      return sprite;
+    }
+
+    function updateSpriteText(sprite, text, color) {
+      const ctx = sprite.userData.canvas.getContext('2d');
+      ctx.clearRect(0, 0, 256, 96);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.65)';
+      ctx.fillRect(0, 0, 256, 96);
+      ctx.fillStyle = color;
+      ctx.font = 'bold 24px monospace';
+      ctx.textAlign = 'center';
+      text.split('\n').forEach((line, i) => ctx.fillText(line, 128, 34 + i * 28));
+      sprite.material.map.needsUpdate = true;
+    }
+
+    const BG_COLORS = { SAFE: 0x04141f, UNSAFE: 0x2a1a04, DEADLOCK: 0x330808 };
+    const STATE_COLORS = {
+      READY: 0x66ccff,
+      RUNNING: 0x3cf08c,
+      BLOCKED: 0xff8844,
+      TERMINATED: 0x444444
+    };
+
+    function update3DScene() {
+      if (!scene) return;
+      targetBgColor.set(BG_COLORS[currentEvaluation.state] || 0x04141f);
+
+      while (edgeGroup.children.length) edgeGroup.remove(edgeGroup.children[0]);
+      const deadlocked = currentEvaluation.deadlocked || [];
+
+      for (let i = 0; i < 4; i++) {
+        const pMesh = nodeMeshes[i * 2];
+        const rMesh = nodeMeshes[i * 2 + 1];
+        const st = getProcessState(i);
+
+        pMesh.material.color.set(STATE_COLORS[st] || 0xaaaaaa);
+        pMesh.userData.flashing = deadlocked.includes(i);
+        pMesh.visible = !labState.terminated[i];
+
+        const holdCount = labState.allocation[i].reduce((a, b) => a + b, 0);
+        const pidStr = (isLiveMode && liveData && liveData.procs[i]) ? `PID ${liveData.procs[i].pid}` : `Holds ${holdCount}`;
+        updateSpriteText(pMesh.userData.sprite, `${PROCESS_LABELS[i]} ${st}\n${pidStr}`, '#fff');
+
+        const avail = getAvailable()[i];
+        updateSpriteText(rMesh.userData.sprite, `${RESOURCE_LABELS[i]}\nAvail ${avail}/${labState.total[i]}`, '#ffd24a');
+
+        // Draw Edges
+        for (let r = 0; r < 4; r++) {
+          const resNode = nodeMeshes[r * 2 + 1];
+          if (labState.allocation[i][r]) {
+            // Allocation Edge: Resource -> Process
+            edgeGroup.add(create3DLine(resNode.position, pMesh.position, 0x3cf08c));
+          }
+          if (labState.request[i][r]) {
+            // Request Edge: Process -> Resource
+            const isCycleEdge = deadlocked.includes(i);
+            edgeGroup.add(create3DLine(pMesh.position, resNode.position, isCycleEdge ? 0xff3030 : 0xff9a30));
+          }
+        }
+      }
+
+      deadlocked.forEach(i => { nodeMeshes[i * 2].userData.flashing = true; });
+      if (highlightedProcess >= 0) {
+        const mesh = nodeMeshes[highlightedProcess * 2];
+        mesh.userData.flashing = false;
+        mesh.material.color.set(0xffffff);
+      }
+    }
+
+    function create3DLine(startVec, endVec, colorHex) {
+      const geom = new THREE.BufferGeometry().setFromPoints([startVec, endVec]);
+      return new THREE.Line(geom, new THREE.LineBasicMaterial({ color: colorHex, linewidth: 2 }));
+    }
+
+    function runAutoDeadlockScenario() {
+      resetLabState();
+      appendLog('Starting automatic scenario: building circular wait...');
+      const sequence = [
+        [2, 2], [3, 3], [0, 1], [1, 2], [2, 3], [3, 0]
+      ];
+      sequence.forEach((req, idx) => {
+        setTimeout(() => {
+          requestResource(req[0], req[1]);
+          syncStateAndRender();
+        }, 1200 * (idx + 1));
+      });
+    }
+
+    // Tab Navigation setup
+    const TABS = ['Matrices', 'Banker', 'Terminal', 'Viva Questions'];
+    TABS.forEach((name, i) => {
+      const btn = document.createElement('button');
+      btn.textContent = name;
+      btn.onclick = () => {
+        const views = [$('view-matrices'), $('view-banker'), $('view-terminal'), $('view-viva')];
+        views.forEach((v, vIdx) => {
+          v.classList.toggle('hide', vIdx !== i);
+          $('right-tabs').children[vIdx].classList.toggle('active', vIdx === i);
+        });
+      };
+      if (i === 0) btn.className = 'active';
+      $('right-tabs').append(btn);
+    });
+
+    // Populate Select Options
+    PROCESS_LABELS.forEach((p, i) => {
+      $('select-proc').add(new Option(p, i));
+      $('victim-select').add(new Option('Victim: ' + p, i));
+    });
+    RESOURCE_LABELS.forEach((r, i) => {
+      $('select-res').add(new Option(r, i));
+    });
+
+    // Viva Questions Tab
+    const VIVA_QUESTIONS = [
+      ['Q: What is a deadlock?', 'A condition where a set of concurrent processes are blocked because each process holds a resource and waits for another resource held by another process.'],
+      ['Q: What are the four necessary Coffman conditions?', '1. Mutual Exclusion\n2. Hold and Wait\n3. No Preemption\n4. Circular Wait.'],
+      ['Q: Deadlock Prevention vs Avoidance?', 'Prevention eliminates at least one of the 4 conditions at design time (e.g., global lock ordering). Avoidance evaluates resource requests dynamically to ensure the state remains safe (e.g., Banker\'s algorithm).'],
+      ['Q: Can an unsafe state exist without a deadlock?', 'Yes. An unsafe state means deadlock is possible if all processes request their maximum demand, but not guaranteed.'],
+      ['Q: What does /proc/locks provide on Linux?', 'It exposes all currently held and blocked file locks (FLOCK and POSIX), displaying lock holders and waiting processes (marked with "->").']
+    ];
+    $('view-viva').innerHTML = VIVA_QUESTIONS.map(q =>
+      `<details><summary>${q[0]}</summary><p style="margin: 4px 0; white-space: pre-wrap;">${q[1]}</p></details>`
+    ).join('');
+
+    function togglePanel(panelId) {
+      $(panelId).classList.toggle('hide');
+    }
+
+    function toggleBothPanels() {
+      const left = $('left-panel');
+      const right = $('right-panel');
+      const shouldHide = !left.classList.contains('hide') || !right.classList.contains('hide');
+      left.classList.toggle('hide', shouldHide);
+      right.classList.toggle('hide', shouldHide);
+    }
+    window.addEventListener('keydown', e => {
+      if (e.key.toLowerCase() === 'h' && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) {
+        toggleBothPanels();
+      }
+    });
+
+    // Terminal Emulator
+    const TERMINAL_COMMANDS = {
+      help: () => 'COMMANDS:\n  help              Show this command list\n  matrix            View Alloc / Max / Need / Available\n  banker            Run Banker\'s algorithm trace\n  graph             View edges of Resource Allocation Graph\n  ps                List processes and state\n  resources         Show total and available resources\n  deadlock-check    Execute deadlock detection\n  clear             Clear screen',
+      matrix: () => `ALLOCATION:\n${labState.allocation.map((r, i) => `${PROCESS_LABELS[i]}: [${r}]`).join('\n')}\n\nAVAILABLE: [${getAvailable()}]`,
+      ps: () => PROCESS_LABELS.map((p, i) => `${p}  ${getProcessState(i)}`).join('\n'),
+      resources: () => RESOURCE_LABELS.map((r, i) => `${r}: Total=${labState.total[i]}, Avail=${getAvailable()[i]}`).join('\n'),
+      'deadlock-check': () => {
+        const d = evaluateDeadlock();
+        return d.length ? `DEADLOCK FOUND: ${d.map(i => PROCESS_LABELS[i]).join(', ')}\nCycle: ${traceCycleString(d)}` : 'SYSTEM CLEAR: No circular wait.';
+      }
+    };
+
+    function executeTerminal(cmd) {
+      const out = $('terminal-output');
+      if (cmd === 'clear') return out.textContent = '';
+      const response = TERMINAL_COMMANDS[cmd] ? TERMINAL_COMMANDS[cmd]() : `Command not found: ${cmd} (type help)`;
+      out.textContent += `$ ${cmd}\n${response}\n\n`;
+      out.scrollTop = out.scrollHeight;
+    }
+
+    $('terminal-input').onkeydown = e => {
+      if (e.key === 'Enter') {
+        const text = e.target.value.trim();
+        e.target.value = '';
+        if (text) executeTerminal(text);
+      }
+    };
+
+    ['help', 'matrix', 'ps', 'resources', 'deadlock-check', 'clear'].forEach(c => {
+      const b = document.createElement('button');
+      b.textContent = c;
+      b.onclick = () => executeTerminal(c);
+      $('terminal-chip-list').append(b);
+    });
+
+    // Live Server Connection
+    async function callLabApi(op, payload = {}) {
+      try {
+        const res = await fetch('/api/lab', {
+          method: 'POST',
+          headers: { 'X-OSLab': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ op, ...payload })
+        });
+        return await res.json();
+      } catch (err) {
+        return {};
+      }
+    }
+
+    function renderKernelProcessTable(data) {
+      $('kernel-process-table').innerHTML = '<table>' +
+        data.procs.map(p => `<tr>
+          <td>${p.n}</td>
+          <td>PID ${p.pid}</td>
+          <td>${p.alive ? p.state : 'dead'}</td>
+          <td>${p.wchan && p.wchan !== '0' ? p.wchan.replace('locks_lock_inode_wait', 'flock wait') : '-'}</td>
+        </tr>`).join('') +
+        '</table>' +
+        (data.cycle ? `<div style="color: #f55; margin-top: 4px;">KERNEL: ${data.cycle}</div>` : '<small>Kernel: No circular wait</small>');
+      $('kernel-locks-raw').textContent = data.locks || '(no file locks held)';
+    }
+
+    async function fetchLiveState(force) {
+      let data;
+      try {
+        const res = await fetch('/api/lab/state');
+        data = await res.json();
+      } catch (err) {
+        return;
+      }
+      if (!data.started) return;
+      liveData = data;
+
+      const alloc = createZeroMatrix();
+      const req = createZeroMatrix();
+      const term = [0, 0, 0, 0];
+
+      data.procs.forEach((p, i) => {
+        p.holds.forEach(r => alloc[i][r] = 1);
+        p.waits.forEach(r => req[i][r] = 1);
+        term[i] = p.alive ? 0 : 1;
+      });
+
+      renderKernelProcessTable(data);
+      const signature = JSON.stringify([alloc, req, term]);
+      if (signature === lastStateSignature && !force) return;
+      lastStateSignature = signature;
+      labState.allocation = alloc;
+      labState.request = req;
+      labState.terminated = term;
+      syncStateAndRender();
+    }
+
+    // Entrypoint
+    (async () => {
+      try {
+        const res = await fetch('/api/lab/state');
+        isLiveMode = res.ok && ((await res.json()).live === true);
+      } catch (e) {}
+
+      if (isLiveMode) {
+        $('mode-label').textContent = '· LIVE: Real Linux Processes & flock()';
+        setInterval(fetchLiveState, 400);
+      }
+
+      initThreeScene();
+      resetLabState();
+      executeTerminal('help');
+    })();
+  </script>
+</body>
+</html>
