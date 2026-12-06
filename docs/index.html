@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linux Deadlock Lab</title>
+  <style>
+    body { font: 1rem/1.6 system-ui, sans-serif; margin: 0; padding: 2rem 1rem; }
+    main { max-width: 42rem; margin: 0 auto; }
+    pre { background: #f1f3f5; padding: 1rem; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Linux Deadlock Lab</h1>
+    <p>Explore thread and process deadlocks, lock ordering, and Banker's algorithm.</p>
+    <h2>Run the interactive lab on Linux</h2>
+    <p>Install gcc, make, and Python 3, then run:</p>
+    <pre><code>git clone https://github.com/Bhargav-Golakiya/Deadlock-Simulation.git
+cd Deadlock-Simulation
+make all
+python3 ui/server.py 8080</code></pre>
+    <p>Open <code>http://127.0.0.1:8080/</code> for the 3D lab or
+      <code>http://127.0.0.1:8080/panel</code> for the 2D control panel.</p>
+    <p><a href="https://github.com/Bhargav-Golakiya/Deadlock-Simulation#readme">Read the project documentation</a></p>
+  </main>
+</body>
+</html>
