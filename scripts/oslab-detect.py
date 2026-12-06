@@ -14,9 +14,10 @@ Operating Systems Concepts:
     (youngest process selected by highest PID).
 
 Usage:
-  python3 scripts/oslab-detect.py [--once] [--watch] [--recover]
+  python3 scripts/oslab-detect.py [--once | --watch] [--recover] [--pid PID ...]
 """
 
+import argparse
 import os
 import re
 import signal
@@ -132,13 +133,16 @@ def get_process_name(pid):
 comm = get_process_name
 
 
-def scan_for_deadlocks(recover=False):
+def scan_for_deadlocks(recover=False, pids=None):
     """
     Scan /proc/locks for circular wait conditions.
     If recover=True, terminate the youngest process in the cycle.
+    If pids is provided, consider only dependencies among those processes.
     Returns True if a deadlock was detected, False otherwise.
     """
     edges, resources = parse_proc_locks()
+    if pids is not None:
+        edges = {pid: holders.intersection(pids) for pid, holders in edges.items() if pid in pids}
     cycle = find_cycle(edges)
 
     if not cycle:
@@ -168,7 +172,7 @@ def scan_for_deadlocks(recover=False):
 
         time.sleep(1)
         print('  after recovery:', end=' ')
-        scan_for_deadlocks(recover=False)
+        scan_for_deadlocks(recover=False, pids=pids)
 
     return True
 
@@ -178,23 +182,29 @@ scan = scan_for_deadlocks
 
 
 def main():
-    should_recover = '--recover' in sys.argv
-    watch_mode = '--watch' in sys.argv
+    parser = argparse.ArgumentParser(description='Detect process deadlocks in /proc/locks.')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--once', action='store_true')
+    mode.add_argument('--watch', action='store_true')
+    parser.add_argument('--recover', action='store_true')
+    parser.add_argument('--pid', type=int, action='append', help='restrict detection to these PIDs')
+    args = parser.parse_args()
+    pids = set(args.pid) if args.pid else None
 
     if not Path('/proc/locks').exists():
         print("Notice: /proc/locks is unavailable in this environment (Linux required).", file=sys.stderr)
         sys.exit(0)
 
-    if watch_mode:
+    if args.watch:
         try:
             while True:
-                scan_for_deadlocks(should_recover)
+                scan_for_deadlocks(args.recover, pids)
                 time.sleep(2)
         except KeyboardInterrupt:
             print("\nMonitoring stopped.")
             sys.exit(0)
     else:
-        has_deadlock = scan_for_deadlocks(should_recover)
+        has_deadlock = scan_for_deadlocks(args.recover, pids)
         sys.exit(1 if has_deadlock else 0)
 
 

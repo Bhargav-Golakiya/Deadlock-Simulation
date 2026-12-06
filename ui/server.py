@@ -726,13 +726,29 @@ class LabHTTPRequestHandler(BaseHTTPRequestHandler):
         if not self.is_host_allowed() or self.headers.get('X-OSLab') != '1':
             return self.respond(403, {'error': 'Forbidden: missing X-OSLab header'})
 
-        content_len = min(int(self.headers.get('Content-Length', 0)), 5000)
+        try:
+            content_len = int(self.headers.get('Content-Length', '0'))
+        except ValueError:
+            return self.respond(400, {'out': 'invalid Content-Length'})
+        if content_len < 0:
+            return self.respond(400, {'out': 'invalid Content-Length'})
+        if content_len > 5000:
+            return self.respond(413, {'out': 'request body exceeds 5000 bytes'})
+
         try:
             body_payload = json.loads(self.rfile.read(content_len) or b'{}')
+        except ValueError:
+            return self.respond(400, {'out': 'invalid JSON'})
+        if not isinstance(body_payload, dict):
+            return self.respond(400, {'out': 'expected a JSON object'})
+
+        try:
             if self.path == '/api/lab':
                 result = handle_lab_action(body_payload)
-            else:
+            elif self.path == '/api/action':
                 result = handle_control_action(body_payload)
+            else:
+                return self.respond(404, {'out': 'unknown endpoint'})
             self.respond(200, result)
         except Exception as e:
             self.respond(200, {'out': f'error: {e}'})

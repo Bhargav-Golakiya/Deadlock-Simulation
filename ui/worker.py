@@ -44,8 +44,6 @@ def get_lock_fd(resource_index):
 def acquire_worker(resource_index):
     """Worker thread that executes blocking kernel flock() acquisition."""
     resource_name = f'R{resource_index + 1}'
-    with state_lock:
-        pending_resources.add(resource_index)
     print(f'waiting for {resource_name}', flush=True)
 
     try:
@@ -116,15 +114,15 @@ def main():
 
                 if command == 'acq':
                     with state_lock:
-                        already_active = (resource_index in held_resources or
-                                          resource_index in pending_resources)
-                    if not already_active:
-                        thread = threading.Thread(
-                            target=acquire_worker,
-                            args=(resource_index,),
-                            daemon=True
-                        )
-                        thread.start()
+                        if resource_index in held_resources or resource_index in pending_resources:
+                            continue
+                        pending_resources.add(resource_index)
+                    thread = threading.Thread(
+                        target=acquire_worker,
+                        args=(resource_index,),
+                        daemon=True
+                    )
+                    thread.start()
 
                 elif command == 'rel':
                     with state_lock:

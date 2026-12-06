@@ -44,7 +44,7 @@ For a deadlock to occur, all four Coffman conditions must hold simultaneously:
 ```text
 linux-deadlock-lab/
 ├── Makefile                     # Top-level build file for user-space C programs
-├── README.md                    # Lab documentation, architectural guide & viva reference
+├── README.md                    # Lab documentation and architectural guide
 ├── .gitignore                   # Excludes build binaries, pycache, and lock files
 ├── data/
 │   ├── safe.txt                 # Safe-state matrix input fixture for Banker's algorithm
@@ -183,25 +183,3 @@ dmesg | tail -n 5
 sudo rmmod oslab_hello
 dmesg | tail -n 5
 ```
-
----
-
-## 7. Viva & Practical Examination Reference
-
-### Frequently Asked Questions
-
-1. **What is the difference between Deadlock Prevention and Deadlock Avoidance?**
-   - **Prevention:** Eliminates at least one of the four Coffman conditions at design time (e.g., imposing a strict resource acquisition order as in `deadlock_fixed.c`). It does not require runtime knowledge of maximum future resource demands.
-   - **Avoidance:** Permits resources to be acquired in any order, but requires processes to declare their maximum demand in advance. The operating system dynamically evaluates every allocation request using an algorithm (such as Dijkstra's Banker's Algorithm) to ensure the system never transitions into an **Unsafe State**.
-
-2. **Is an Unsafe State equivalent to a Deadlock?**
-   - No. An **Unsafe State** is not necessarily a deadlocked state; it simply means that the system can no longer *guarantee* that all processes will finish if each process requests its maximum declared resources. A deadlock is a subset of unsafe states.
-
-3. **Why do we terminate the process rather than preempting a single thread in `dlwatch`?**
-   - In standard POSIX environments, threads share a single virtual address space, heap, and file descriptors. Reclaiming a mutex from an arbitrary thread or terminating a single thread leaves shared memory in an undefined, corrupted state. Therefore, terminating the entire process via `SIGTERM` is the standard recovery mechanism.
-
-4. **Why doesn't BSD `flock()` detect deadlocks in the Linux kernel?**
-   - BSD `flock()` file locks are associated with the open file table entry rather than an explicit POSIX process ownership record. Linux does not run cycle detection on `flock()` requests; threads and processes calling `flock()` with `LOCK_EX` will sleep indefinitely in `flock_lock_inode_wait`.
-
-5. **How does `oslab-detect.py` build the Wait-For Graph?**
-   - It parses `/proc/locks`. Holding locks contain the lock ID and holder PID. Waiting locks are formatted with `->` and contain the waiting PID. An edge $P_{wait} \to P_{hold}$ is constructed between processes contending for the same file lock ID. Depth-First Search (DFS) then traverses the edges to detect cycles.

@@ -80,7 +80,8 @@ int main(void) {
     int allocation[MAX_PROCESSES][MAX_RESOURCES];
     int max[MAX_PROCESSES][MAX_RESOURCES];
     int need[MAX_PROCESSES][MAX_RESOURCES];
-    int work[MAX_RESOURCES];
+    int available[MAX_RESOURCES];
+    long long work[MAX_RESOURCES];
     bool finish[MAX_PROCESSES] = { false };
     int safe_sequence[MAX_PROCESSES];
     int finished_count = 0;
@@ -91,8 +92,11 @@ int main(void) {
     if (!read_matrix(num_processes, num_resources, max, "Max")) {
         return 1;
     }
-    if (!read_vector(num_resources, work, "Available")) {
+    if (!read_vector(num_resources, available, "Available")) {
         return 1;
+    }
+    for (int j = 0; j < num_resources; j++) {
+        work[j] = available[j];
     }
 
     /* Compute and print the Need matrix: Need = Max - Allocation */
@@ -128,7 +132,7 @@ int main(void) {
                     printf("P%d can finish: Need<=Work, Work += Alloc ->", i + 1);
                     for (int j = 0; j < num_resources; j++) {
                         work[j] += allocation[i][j];
-                        printf(" %d", work[j]);
+                        printf(" %lld", work[j]);
                     }
                     printf("\n");
 

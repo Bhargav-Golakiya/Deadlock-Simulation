@@ -13,16 +13,17 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_ROOT"
 
-# Ensure all temporary files and child processes are cleaned up on exit
+# Give the process demo its own group so cleanup reaches both children.
 PP=""
 cleanup() {
     if [ -n "${PP:-}" ]; then
-        kill -TERM "$PP" 2>/dev/null || true
+        kill -TERM -- "-$PP" 2>/dev/null || true
         wait "$PP" 2>/dev/null || true
     fi
-    rm -f /tmp/oslab_A.lock /tmp/oslab_B.lock /tmp/oslab_deadlock.json
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 echo "=== Building Deadlock Lab binaries ==="
 make -s
@@ -53,8 +54,10 @@ echo "##### 3. FIXED PROGRAM (Deadlock Prevention via Lock Ordering) #####"
 
 echo
 echo "##### 4. PROCESS DEADLOCK (Kernel flock() + Cycle Recovery) #####"
+set -m
 ./build/deadlock_procs &
 PP=$!
+set +m
 sleep 2
 
 echo "--- ps: child processes blocked in kernel ---"
@@ -64,10 +67,32 @@ echo "--- /proc/locks snapshot ---"
 cat /proc/locks || true
 
 echo "--- Running cycle detector and recovery ---"
-python3 scripts/oslab-detect.py --once --recover
+mapfile -t CHILD_PIDS < <(ps -o pid= --ppid "$PP" | awk '{print $1}')
+if [ "${#CHILD_PIDS[@]}" -ne 2 ]; then
+    echo "Expected two demo child processes." >&2
+    exit 1
+fi
 
-sleep 1
-wait "$PP" 2>/dev/null || true
+DETECT_STATUS=0
+python3 scripts/oslab-detect.py --once --recover \
+    --pid "${CHILD_PIDS[0]}" --pid "${CHILD_PIDS[1]}" || DETECT_STATUS=$?
+if [ "$DETECT_STATUS" -ne 1 ]; then
+    echo "Expected a deadlock between the demo children." >&2
+    exit 1
+fi
+
+for ((attempt = 0; attempt < 50; attempt++)); do
+    if ! kill -0 "$PP" 2>/dev/null; then
+        break
+    fi
+    sleep 0.1
+done
+if kill -0 "$PP" 2>/dev/null; then
+    echo "Process deadlock recovery timed out." >&2
+    exit 1
+fi
+wait "$PP"
+PP=""
 echo "(survivor finished after victim was terminated)"
 
 echo

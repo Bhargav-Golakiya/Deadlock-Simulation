@@ -1,0 +1,23 @@
+# Build artifacts
+build/
+*.o
+*.so
+*.ko
+*.mod*
+*.order
+*.symvers
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Temporary lab locks and runtime files
+/tmp/oslab_*
+oslab_report_*.txt
+
+# Editor and OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

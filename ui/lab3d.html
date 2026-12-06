@@ -196,18 +196,7 @@
       font-weight: 600;
     }
 
-    details {
-      margin: 6px 0;
-      background: rgba(0, 0, 0, 0.2);
-      padding: 6px;
-      border-radius: 4px;
-    }
 
-    summary {
-      cursor: pointer;
-      color: var(--accent);
-      font-weight: 600;
-    }
 
     .hide { display: none; }
   </style>
@@ -275,7 +264,6 @@
       <div id="terminal-output"></div>
       <input id="terminal-input" placeholder="Type a command (help, matrix, banker, ps, graph...)" autocomplete="off">
     </div>
-    <div id="view-viva" class="hide"></div>
   </div>
 
   <script>
@@ -947,12 +935,12 @@
     }
 
     // Tab Navigation setup
-    const TABS = ['Matrices', 'Banker', 'Terminal', 'Viva Questions'];
+    const TABS = ['Matrices', 'Banker', 'Terminal'];
     TABS.forEach((name, i) => {
       const btn = document.createElement('button');
       btn.textContent = name;
       btn.onclick = () => {
-        const views = [$('view-matrices'), $('view-banker'), $('view-terminal'), $('view-viva')];
+        const views = [$('view-matrices'), $('view-banker'), $('view-terminal')];
         views.forEach((v, vIdx) => {
           v.classList.toggle('hide', vIdx !== i);
           $('right-tabs').children[vIdx].classList.toggle('active', vIdx === i);
@@ -970,18 +958,6 @@
     RESOURCE_LABELS.forEach((r, i) => {
       $('select-res').add(new Option(r, i));
     });
-
-    // Viva Questions Tab
-    const VIVA_QUESTIONS = [
-      ['Q: What is a deadlock?', 'A condition where a set of concurrent processes are blocked because each process holds a resource and waits for another resource held by another process.'],
-      ['Q: What are the four necessary Coffman conditions?', '1. Mutual Exclusion\n2. Hold and Wait\n3. No Preemption\n4. Circular Wait.'],
-      ['Q: Deadlock Prevention vs Avoidance?', 'Prevention eliminates at least one of the 4 conditions at design time (e.g., global lock ordering). Avoidance evaluates resource requests dynamically to ensure the state remains safe (e.g., Banker\'s algorithm).'],
-      ['Q: Can an unsafe state exist without a deadlock?', 'Yes. An unsafe state means deadlock is possible if all processes request their maximum demand, but not guaranteed.'],
-      ['Q: What does /proc/locks provide on Linux?', 'It exposes all currently held and blocked file locks (FLOCK and POSIX), displaying lock holders and waiting processes (marked with "->").']
-    ];
-    $('view-viva').innerHTML = VIVA_QUESTIONS.map(q =>
-      `<details><summary>${q[0]}</summary><p style="margin: 4px 0; white-space: pre-wrap;">${q[1]}</p></details>`
-    ).join('');
 
     function togglePanel(panelId) {
       $(panelId).classList.toggle('hide');
